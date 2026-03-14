@@ -1,0 +1,243 @@
+import { DOMParser } from "@xmldom/xmldom";
+import { XmlConverter } from "./XmlConverter.js";
+import { FileWriter } from "../output/FileWriter.js";
+import { LeaderboardStore } from "../store/LeaderboardStore.js";
+import { CompetitorStore } from "../store/CompetitorStore.js";
+import { Display } from "../output/Display.js";
+import { FlowicsClient, type LeaderboardRow } from "../output/FlowicsClient.js";
+import type { FullRootPayload, NewChildPayload } from "../types.js";
+
+/**
+ * Parses incoming XML documents and dispatches them to the appropriate
+ * store, file-writer, display, and Flowics handlers based on root tag and type attribute.
+ */
+export class DocumentProcessor {
+	private readonly parser = new DOMParser();
+	private readonly leaderboard: LeaderboardStore;
+	private readonly competitors: CompetitorStore;
+	private readonly display: Display;
+	private readonly flowics: FlowicsClient;
+	private readonly outputDir: string;
+
+	/**
+	 * @param outputDir - Directory to write JSON output files into.
+	 * @param leaderboard - The leaderboard store to update on incoming data.
+	 * @param competitors - The competitor store to update on incoming data.
+	 * @param display - The terminal display renderer.
+	 * @param flowics - The Flowics client for graphics data submission.
+	 */
+	constructor(
+		outputDir: string,
+		leaderboard: LeaderboardStore,
+		competitors: CompetitorStore,
+		display: Display,
+		flowics: FlowicsClient,
+	) {
+		this.outputDir = outputDir;
+		this.leaderboard = leaderboard;
+		this.competitors = competitors;
+		this.display = display;
+		this.flowics = flowics;
+	}
+
+	/**
+	 * Produces a sortable key for a position value so that numeric positions
+	 * are ordered before non-numeric ones (e.g. `"DNS"`, `"DNF"`).
+	 *
+	 * @param value - The raw position value from the leaderboard.
+	 * @returns A `[numericBucket, paddedString]` tuple for consistent sorting.
+	 */
+	private sortKeyForPosition(value: unknown): [number, string] {
+		const text = String(value ?? "").trim();
+		if (/^\d+$/.test(text)) return [0, text.padStart(6, "0")];
+		return [1, text];
+	}
+
+	/**
+	 * Builds a sorted array of display rows from the current leaderboard and competitor stores.
+	 *
+	 * Resolves driver names and codes from the competitor store, falling back to the
+	 * first listed driver for a competitor when a specific driver ID is not matched.
+	 *
+	 * @returns Sorted leaderboard rows ready for display or submission.
+	 */
+	buildRows(): LeaderboardRow[] {
+		const { competitorLookup, driverLookup } = this.competitors.buildLookups();
+		const positions = this.leaderboard.getData().positions;
+
+		const rows: LeaderboardRow[] = [];
+
+		for (const entry of Object.values(positions)) {
+			const attrs = entry.attributes;
+			const detail = entry.detail["All"] ?? {};
+
+			const compId = String(attrs.Comp ?? "").trim();
+			const drivId = String(attrs.Driv ?? "").trim();
+
+			let driverName = "";
+			let driverCode = "";
+
+			const driverInfo = driverLookup.get(`${compId}:${drivId}`);
+			if (driverInfo) {
+				driverName = driverInfo.name;
+				driverCode = driverInfo.code;
+			}
+
+			// Fallback: use the first driver listed under the competitor
+			if (!driverName || !driverCode) {
+				const comp = competitorLookup.get(compId);
+				if (comp) {
+					const drivers = Array.isArray(comp.Driver)
+						? comp.Driver
+						: comp.Driver
+							? [comp.Driver]
+							: [];
+					if (drivers.length > 0) {
+						const d = drivers[0] as Record<string, unknown>;
+						if (!driverName) driverName = String(d.Name ?? "");
+						if (!driverCode) driverCode = String(d.Code ?? "");
+					}
+				}
+			}
+
+			rows.push({
+				position: attrs.Pos,
+				code: driverCode,
+				name: driverName,
+				lapTime: detail.LastTime,
+				gap: detail.GapLeadTime,
+				tyreType: detail.TyreType,
+			});
+		}
+
+		rows.sort((a, b) => {
+			const [an, at] = this.sortKeyForPosition(a.position);
+			const [bn, bt] = this.sortKeyForPosition(b.position);
+			if (an !== bn) return an - bn;
+			return at.localeCompare(bt);
+		});
+
+		return rows;
+	}
+
+	/**
+	 * Builds the current leaderboard rows, renders them to the terminal,
+	 * and submits them to Flowics.
+	 */
+	renderLeaderboard(): void {
+		const rows = this.buildRows();
+		this.display.print(rows);
+		this.flowics.submit(rows);
+	}
+
+	/**
+	 * Handles a `Type="full"` root element by writing the entire element as a JSON file.
+	 *
+	 * @param root - The root XML element to save.
+	 */
+	private saveFullRoot(root: Element): void {
+		const payload: FullRootPayload = {
+			tag: root.tagName ?? root.nodeName,
+			data: XmlConverter.elementToObject(root) as Record<string, unknown>,
+		};
+		FileWriter.writeJsonFile(this.outputDir, root.tagName ?? root.nodeName, payload);
+		console.log(`Wrote full root: ${root.tagName ?? root.nodeName}.json`);
+	}
+
+	/**
+	 * Handles a `<New>` root element by iterating its children and saving each
+	 * as an individual JSON file, with special handling for `Leaderboard` and
+	 * `CompetitorList` children.
+	 *
+	 * @param root - The `<New>` root XML element.
+	 */
+	private saveNewChildren(root: Element): void {
+		const rootMeta: Record<string, unknown> = {};
+		const attrs = root.attributes;
+		if (attrs) {
+			for (let i = 0; i < attrs.length; i++) {
+				const attr = attrs.item(i);
+				if (attr) rootMeta[attr.name] = XmlConverter.convertValue(attr.value);
+			}
+		}
+
+		for (let i = 0; i < root.childNodes.length; i++) {
+			const node = root.childNodes.item(i);
+			if (!node || node.nodeType !== 1) continue;
+			const child = node as Element;
+			const tag = child.tagName ?? child.nodeName;
+
+			if (tag === "Leaderboard") {
+				this.leaderboard.update(child);
+				FileWriter.writeJsonFile(this.outputDir, "Leaderboard", this.leaderboard.getData());
+				this.renderLeaderboard();
+				continue;
+			}
+
+			if (tag === "CompetitorList") {
+				const data = XmlConverter.elementToObject(child) as Record<string, unknown>;
+				this.competitors.setData(data);
+				const payload: NewChildPayload = {
+					tag,
+					root_tag: root.tagName ?? root.nodeName,
+					root_meta: rootMeta,
+					data,
+				};
+				FileWriter.writeJsonFile(this.outputDir, tag, payload);
+				console.log(`Wrote from New: ${tag}.json`);
+				continue;
+			}
+
+			const payload: NewChildPayload = {
+				tag,
+				root_tag: root.tagName ?? root.nodeName,
+				root_meta: rootMeta,
+				data: XmlConverter.elementToObject(child) as Record<string, unknown>,
+			};
+			FileWriter.writeJsonFile(this.outputDir, tag, payload);
+			console.log(`Wrote from New: ${tag}.json`);
+		}
+	}
+
+	/**
+	 * Parses a complete XML document string and routes it to the correct handler.
+	 *
+	 * Routing logic:
+	 * - Root tag `Leaderboard` → update leaderboard store and re-render.
+	 * - Root `Type="full"` → save full root JSON (also captures `CompetitorList`).
+	 * - Root tag `New` → dispatch each child element individually.
+	 * - Anything else → ignored.
+	 *
+	 * @param xmlText - The raw XML string to process.
+	 */
+	process(xmlText: string): void {
+		const doc = this.parser.parseFromString(xmlText, "text/xml");
+		const root = doc.documentElement;
+		if (!root) return;
+
+		const rootTag = root.tagName ?? root.nodeName;
+		const rootType = (root.getAttribute("Type") ?? "").toLowerCase();
+
+		if (rootTag === "Leaderboard") {
+			this.leaderboard.update(root);
+			FileWriter.writeJsonFile(this.outputDir, "Leaderboard", this.leaderboard.getData());
+			this.renderLeaderboard();
+			return;
+		}
+
+		if (rootType === "full") {
+			if (rootTag === "CompetitorList") {
+				this.competitors.setData(XmlConverter.elementToObject(root) as Record<string, unknown>);
+			}
+			this.saveFullRoot(root);
+			return;
+		}
+
+		if (rootTag === "New") {
+			this.saveNewChildren(root);
+			return;
+		}
+
+		// All other document types are intentionally ignored
+	}
+}
