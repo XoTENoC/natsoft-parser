@@ -145,6 +145,20 @@ export class DocumentProcessor {
 	}
 
 	/**
+	 * Normalises a Position field from a converted XML object into a flat array.
+	 * The NATSOFT feed returns a single object when there is one position, or an
+	 * array when there are many — this always returns an array.
+	 *
+	 * @param data - The converted XML object (e.g. the result of `elementToObject`).
+	 * @returns An array of position objects, or an empty array if none found.
+	 */
+	private extractPositions(data: Record<string, unknown>): unknown[] {
+		const pos = data["Position"];
+		if (!pos) return [];
+		return Array.isArray(pos) ? pos : [pos];
+	}
+
+	/**
 	 * Handles a `<New>` root element by iterating its children and saving each
 	 * as an individual JSON file, with special handling for `Leaderboard` and
 	 * `CompetitorList` children.
@@ -177,6 +191,10 @@ export class DocumentProcessor {
 			if (tag === "CompetitorList") {
 				const data = XmlConverter.elementToObject(child) as Record<string, unknown>;
 				this.competitors.setData(data);
+				const competitors = data["Competitor"];
+				this.flowics.submitCompetitorList(
+					Array.isArray(competitors) ? competitors : competitors ? [competitors] : [],
+				);
 				const payload: NewChildPayload = {
 					tag,
 					root_tag: root.tagName ?? root.nodeName,
@@ -188,14 +206,64 @@ export class DocumentProcessor {
 				continue;
 			}
 
+			const data = XmlConverter.elementToObject(child) as Record<string, unknown>;
+
+			if (tag === "PointsSeries") {
+				this.flowics.submitPointsSeries(this.extractPositions(data));
+			} else if (tag === "PointsTeam") {
+				this.flowics.submitPointsTeam(this.extractPositions(data));
+			}
+
 			const payload: NewChildPayload = {
 				tag,
 				root_tag: root.tagName ?? root.nodeName,
 				root_meta: rootMeta,
-				data: XmlConverter.elementToObject(child) as Record<string, unknown>,
+				data,
 			};
 			FileWriter.writeJsonFile(this.outputDir, tag, payload);
 			console.log(`Wrote from New: ${tag}.json`);
+		}
+	}
+
+	/**
+	 * Handles a `<Counters>` root element, writing a JSON file only when
+	 * the counter type is `Time`, `Laps`, or `Elapsed`.
+	 *
+	 * @param root - The `<Counters>` root XML element.
+	 */
+	private handleCounters(root: Element): void {
+		const counterType = root.getAttribute("Type") ?? "";
+		const relevant = ["time", "laps", "elapsed"];
+		if (!relevant.includes(counterType.toLowerCase())) return;
+
+		const payload: FullRootPayload = {
+			tag: "Counters",
+			data: XmlConverter.elementToObject(root) as Record<string, unknown>,
+		};
+		FileWriter.writeJsonFile(this.outputDir, "Counters", payload);
+		console.log(`Wrote Counters.json (Type=${counterType})`);
+	}
+
+	/**
+	 * Handles a `<Status>` or `<Heartbeat>` root element by writing a JSON file.
+	 * If the element's `Status` attribute is `"Ended"`, the process exits cleanly.
+	 *
+	 * @param root - The `<Status>` or `<Heartbeat>` root XML element.
+	 */
+	private handleStatusOrHeartbeat(root: Element): void {
+		const tag = root.tagName ?? root.nodeName;
+		const status = root.getAttribute("Status") ?? "";
+
+		const payload: FullRootPayload = {
+			tag,
+			data: XmlConverter.elementToObject(root) as Record<string, unknown>,
+		};
+		FileWriter.writeJsonFile(this.outputDir, tag, payload);
+		console.log(`Wrote ${tag}.json (Status=${status})`);
+
+		if (status === "Ended") {
+			console.log(`Status=Ended received from <${tag}>. Stopping.`);
+			process.exit(0);
 		}
 	}
 
@@ -206,6 +274,8 @@ export class DocumentProcessor {
 	 * - Root tag `Leaderboard` → update leaderboard store and re-render.
 	 * - Root `Type="full"` → save full root JSON (also captures `CompetitorList`).
 	 * - Root tag `New` → dispatch each child element individually.
+	 * - Root tag `Counters` → save JSON if Type is Time, Laps, or Elapsed.
+	 * - Root tag `Status` or `Heartbeat` → save JSON; exit if Status=Ended.
 	 * - Anything else → ignored.
 	 *
 	 * @param xmlText - The raw XML string to process.
@@ -227,7 +297,12 @@ export class DocumentProcessor {
 
 		if (rootType === "full") {
 			if (rootTag === "CompetitorList") {
-				this.competitors.setData(XmlConverter.elementToObject(root) as Record<string, unknown>);
+				const data = XmlConverter.elementToObject(root) as Record<string, unknown>;
+				this.competitors.setData(data);
+				const competitors = data["Competitor"];
+				this.flowics.submitCompetitorList(
+					Array.isArray(competitors) ? competitors : competitors ? [competitors] : [],
+				);
 			}
 			this.saveFullRoot(root);
 			return;
@@ -235,6 +310,27 @@ export class DocumentProcessor {
 
 		if (rootTag === "New") {
 			this.saveNewChildren(root);
+			return;
+		}
+
+		if (rootTag === "PointsSeries" || rootTag === "PointsTeam") {
+			const data = XmlConverter.elementToObject(root) as Record<string, unknown>;
+			this.saveFullRoot(root);
+			if (rootTag === "PointsSeries") {
+				this.flowics.submitPointsSeries(this.extractPositions(data));
+			} else {
+				this.flowics.submitPointsTeam(this.extractPositions(data));
+			}
+			return;
+		}
+
+		if (rootTag === "Counters") {
+			this.handleCounters(root);
+			return;
+		}
+
+		if (rootTag === "Status" || rootTag === "Heartbeat") {
+			this.handleStatusOrHeartbeat(root);
 			return;
 		}
 
