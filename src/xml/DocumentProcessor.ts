@@ -3,7 +3,6 @@ import { XmlConverter } from "./XmlConverter.js";
 import { FileWriter } from "../output/FileWriter.js";
 import { LeaderboardStore } from "../store/LeaderboardStore.js";
 import { CompetitorStore } from "../store/CompetitorStore.js";
-import { Display } from "../output/Display.js";
 import { FlowicsClient, type LeaderboardRow } from "../output/FlowicsClient.js";
 import type { FullRootPayload, NewChildPayload } from "../types.js";
 
@@ -15,7 +14,6 @@ export class DocumentProcessor {
 	private readonly parser = new DOMParser();
 	private readonly leaderboard: LeaderboardStore;
 	private readonly competitors: CompetitorStore;
-	private readonly display: Display;
 	private readonly flowics: FlowicsClient;
 	private readonly outputDir: string;
 
@@ -23,20 +21,17 @@ export class DocumentProcessor {
 	 * @param outputDir - Directory to write JSON output files into.
 	 * @param leaderboard - The leaderboard store to update on incoming data.
 	 * @param competitors - The competitor store to update on incoming data.
-	 * @param display - The terminal display renderer.
 	 * @param flowics - The Flowics client for graphics data submission.
 	 */
 	constructor(
 		outputDir: string,
 		leaderboard: LeaderboardStore,
 		competitors: CompetitorStore,
-		display: Display,
 		flowics: FlowicsClient,
 	) {
 		this.outputDir = outputDir;
 		this.leaderboard = leaderboard;
 		this.competitors = competitors;
-		this.display = display;
 		this.flowics = flowics;
 	}
 
@@ -107,6 +102,18 @@ export class DocumentProcessor {
 				lapTime: detail.LastTime,
 				gap: detail.GapLeadTime,
 				tyreType: detail.TyreType,
+				fastSec1Time: detail.FastSec1Time,
+				fastSec2Time: detail.FastSec2Time,
+				fastSec3Time: detail.FastSec3Time,
+				lastSec1Time: detail.LastSec1Time,
+				lastSec2Time: detail.LastSec2Time,
+				lastSec3Time: detail.LastSec3Time,
+				pitStops: detail.PitStops,
+				pitStopTime: detail.PitStopTime,
+				pitLaneFlag: detail.PitLaneFlag,
+				pitLaneIn: detail.PitLaneIn,
+				pitLaneTime: detail.PitLaneTime,
+				speedTrap: detail.SpeedTrap,
 			});
 		}
 
@@ -121,12 +128,10 @@ export class DocumentProcessor {
 	}
 
 	/**
-	 * Builds the current leaderboard rows, renders them to the terminal,
-	 * and submits them to Flowics.
+	 * Builds the current leaderboard rows and submits them to Flowics.
 	 */
 	renderLeaderboard(): void {
 		const rows = this.buildRows();
-		this.display.print(rows);
 		this.flowics.submit(rows);
 	}
 
@@ -236,12 +241,11 @@ export class DocumentProcessor {
 		const relevant = ["time", "laps", "elapsed"];
 		if (!relevant.includes(counterType.toLowerCase())) return;
 
-		const payload: FullRootPayload = {
-			tag: "Counters",
-			data: XmlConverter.elementToObject(root) as Record<string, unknown>,
-		};
+		const data = XmlConverter.elementToObject(root) as Record<string, unknown>;
+		const payload: FullRootPayload = { tag: "Counters", data };
 		FileWriter.writeJsonFile(this.outputDir, "Counters", payload);
 		console.log(`Wrote Counters.json (Type=${counterType})`);
+		this.flowics.submitCounters(data);
 	}
 
 	/**

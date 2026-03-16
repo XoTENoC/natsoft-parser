@@ -11,6 +11,18 @@ export interface LeaderboardRow {
 	lapTime: unknown;
 	gap: unknown;
 	tyreType: unknown;
+	fastSec1Time: unknown;
+	fastSec2Time: unknown;
+	fastSec3Time: unknown;
+	lastSec1Time: unknown;
+	lastSec2Time: unknown;
+	lastSec3Time: unknown;
+	pitStops: unknown;
+	pitStopTime: unknown;
+	pitLaneFlag: unknown;
+	pitLaneIn: unknown;
+	pitLaneTime: unknown;
+	speedTrap: unknown;
 }
 
 /** A Flowics API endpoint — token + URL pair. */
@@ -25,6 +37,7 @@ export interface FlowicsConfig {
 	pointsSeries: FlowicsEndpoint;
 	pointsTeam: FlowicsEndpoint;
 	competitorList: FlowicsEndpoint;
+	counters: FlowicsEndpoint;
 	/** When true, each payload is written to a JSON file in outputDir before sending. */
 	debugMode: boolean;
 	/** Directory used for debug output files. */
@@ -45,6 +58,7 @@ export class FlowicsClient {
 	private readonly submitPointsSeriesThrottle: (positions: unknown[]) => void;
 	private readonly submitPointsTeamThrottle: (positions: unknown[]) => void;
 	private readonly submitCompetitorListThrottle: (competitors: unknown[]) => void;
+	private readonly submitCountersThrottle: (data: Record<string, unknown>) => void;
 
 	/**
 	 * @param config - Full Flowics configuration including endpoints and debug settings.
@@ -74,6 +88,14 @@ export class FlowicsClient {
 			ms,
 			opts,
 		);
+
+		// Counter Trottle gets a shorter throttle because it is sending timing infomration.
+		const counterTrottle = 1000;
+		this.submitCountersThrottle = throttle(
+			(data: Record<string, unknown>) => this.doSubmitCounters(data),
+			counterTrottle,
+			opts,
+		);
 	}
 
 	/**
@@ -81,28 +103,32 @@ export class FlowicsClient {
 	 *
 	 * - Returns `"LEADER"` for zero, empty, `null`, or `undefined`.
 	 * - Returns `"OUT"` for `"?"` or non-numeric values.
-	 * - Formats seconds as `"S.mmm"` or `"M:SS.mmm"` for values ≥ 60 seconds.
+	 * - Returns `"LEADER"` only when position is 1 and gap is zero/empty.
+	 * - Returns `"OUT"` for `"?"` or non-numeric values.
+	 * - Formats seconds as `"S.d"` or `"M:SS.d"` for values ≥ 60 seconds.
 	 *
 	 * @param gap - Raw gap value from the leaderboard detail.
+	 * @param position - The competitor's position (only position 1 with zero gap is "LEADER").
 	 * @returns A formatted gap string.
 	 */
-	private formatGapTime(gap: unknown): string {
-		if (gap === 0 || gap === "0" || gap === null || gap === undefined || gap === "") return "LEADER";
+	private formatGapTime(gap: unknown, position: unknown): string {
+		const isFirst = Number(position) === 1;
+		if (isFirst && (gap === 0 || gap === "0" || gap === null || gap === undefined || gap === "")) return "LEADER";
 		if (gap === "?") return "OUT";
 
 		const seconds = Number(gap);
 		if (isNaN(seconds)) return "OUT";
 
 		const totalSeconds = Math.floor(seconds);
-		const ms = Math.round((seconds - totalSeconds) * 1000).toString().padStart(3, "0");
+		const tenths = Math.round((seconds - totalSeconds) * 10);
 
 		if (seconds >= 60) {
 			const mins = Math.floor(totalSeconds / 60);
 			const secs = (totalSeconds % 60).toString().padStart(2, "0");
-			return `${mins}:${secs}.${ms}`;
+			return `${mins}:${secs}.${tenths}`;
 		}
 
-		return `${totalSeconds}.${ms}`;
+		return `+${totalSeconds}.${tenths}`;
 	}
 
 	/**
@@ -145,8 +171,20 @@ export class FlowicsClient {
 					code: row.code,
 					name: row.name,
 					lapTime: String(row.lapTime ?? ""),
-					gap: this.formatGapTime(row.gap),
+					gap: this.formatGapTime(row.gap, row.position),
 					tyreType: String(row.tyreType ?? ""),
+					fastSec1Time: row.fastSec1Time ?? null,
+					fastSec2Time: row.fastSec2Time ?? null,
+					fastSec3Time: row.fastSec3Time ?? null,
+					lastSec1Time: row.lastSec1Time ?? null,
+					lastSec2Time: row.lastSec2Time ?? null,
+					lastSec3Time: row.lastSec3Time ?? null,
+					pitStops: row.pitStops ?? null,
+					pitStopTime: row.pitStopTime ?? null,
+					pitLaneFlag: row.pitLaneFlag ?? null,
+					pitLaneIn: row.pitLaneIn ?? null,
+					pitLaneTime: row.pitLaneTime ?? null,
+					speedTrap: row.speedTrap ?? null,
 				})),
 			},
 		};
@@ -192,6 +230,22 @@ export class FlowicsClient {
 	 */
 	submitPointsTeam(positions: unknown[]): void {
 		this.submitPointsTeamThrottle(positions);
+	}
+
+	// ─── Counters ──────────────────────────────────────────────────────────────
+
+	private doSubmitCounters(data: Record<string, unknown>): void {
+		const payload = { Counters: data };
+		this.post(this.config.counters, payload, "counters");
+	}
+
+	/**
+	 * Submits counter data to Flowics, throttled.
+	 *
+	 * @param data - The parsed Counters element object.
+	 */
+	submitCounters(data: Record<string, unknown>): void {
+		this.submitCountersThrottle(data);
 	}
 
 	// ─── Competitor List ───────────────────────────────────────────────────────
