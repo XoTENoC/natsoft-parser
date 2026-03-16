@@ -8,7 +8,7 @@ import type { FullRootPayload, NewChildPayload } from "../types.js";
 
 /**
  * Parses incoming XML documents and dispatches them to the appropriate
- * store, file-writer, display, and Flowics handlers based on root tag and type attribute.
+ * store, file-writer, and Flowics handlers based on root tag and type attribute.
  */
 export class DocumentProcessor {
 	private readonly parser = new DOMParser();
@@ -54,7 +54,7 @@ export class DocumentProcessor {
 	 * Resolves driver names and codes from the competitor store, falling back to the
 	 * first listed driver for a competitor when a specific driver ID is not matched.
 	 *
-	 * @returns Sorted leaderboard rows ready for display or submission.
+	 * @returns Sorted leaderboard rows ready for submission to Flowics.
 	 */
 	buildRows(): LeaderboardRow[] {
 		const { competitorLookup, driverLookup } = this.competitors.buildLookups();
@@ -165,8 +165,10 @@ export class DocumentProcessor {
 
 	/**
 	 * Handles a `<New>` root element by iterating its children and saving each
-	 * as an individual JSON file, with special handling for `Leaderboard` and
-	 * `CompetitorList` children.
+	 * as an individual JSON file. Special handling:
+	 * - `Leaderboard` → updates the store and submits to Flowics.
+	 * - `CompetitorList` → updates the competitor store and submits to Flowics.
+	 * - `PointsSeries` / `PointsTeam` → submits position arrays to Flowics.
 	 *
 	 * @param root - The `<New>` root XML element.
 	 */

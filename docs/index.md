@@ -1,6 +1,6 @@
 # Natsoft Parser — Documentation
 
-A live race timing feed client for the Natsoft timing system. Connects over TCP, parses the proprietary XML packet protocol, maintains a live leaderboard, writes JSON output files, renders a terminal table, and pushes data to Flowics for broadcast graphics.
+A live race timing feed client for the Natsoft timing system. Connects over TCP, parses the proprietary XML packet protocol, maintains a live leaderboard, writes JSON output files, and pushes data to Flowics for broadcast graphics.
 
 ---
 
@@ -36,8 +36,7 @@ A live race timing feed client for the Natsoft timing system. Connects over TCP,
 ### output/
 | File | Description |
 |---|---|
-| [Display](./output/Display.md) | Terminal table renderer |
-| [FlowicsClient](./output/FlowicsClient.md) | Throttled HTTP submission to Flowics |
+| [FlowicsClient](./output/FlowicsClient.md) | Throttled HTTP submission to Flowics across five endpoints |
 | [FileWriter](./output/FileWriter.md) | Atomic JSON file writes |
 
 ### Other

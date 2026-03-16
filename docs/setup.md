@@ -2,7 +2,7 @@
 
 ## Overview
 
-`natsoft-feed` is a Node.js/TypeScript client that connects to the Natsoft race timing system over TCP, parses the proprietary XML packet feed, maintains a live in-memory leaderboard, writes JSON output files, renders a terminal table, and pushes leaderboard data to Flowics for broadcast graphics.
+`natsoft-parser` is a Node.js/TypeScript client that connects to the Natsoft race timing system over TCP, parses the proprietary XML packet feed, maintains a live in-memory leaderboard, writes JSON output files, and pushes race data to Flowics for broadcast graphics.
 
 ---
 
@@ -32,15 +32,26 @@ cp .env.example .env
 
 Then edit `.env` with your values:
 
-| Variable               | Default                     | Description                                      |
-|------------------------|-----------------------------|--------------------------------------------------|
-| `NATSOFT_HOST`         | `natsoft.com.au`            | Hostname of the Natsoft timing server            |
-| `NATSOFT_PORT`         | `8889`                      | TCP port of the Natsoft timing feed              |
-| `OUTPUT_DIR`           | `natsoft_json`              | Directory where JSON output files are written    |
-| `FLOWICS_BEARER_TOKEN` | _(required)_                | Bearer token for the Flowics datasource API      |
-| `FLOWICS_URL`          | _(required)_                | Full Flowics datasource ingest URL               |
+| Variable | Default | Description |
+|---|---|---|
+| `NATSOFT_HOST` | `natsoft.com.au` | Hostname of the Natsoft timing server |
+| `NATSOFT_PORT` | `8889` | TCP port of the Natsoft timing feed |
+| `OUTPUT_DIR` | `natsoft_json` | Directory where JSON output files are written |
+| `FLOWICS_LEADERBOARD_BEARER_TOKEN` | _(required)_ | Bearer token for the leaderboard Flowics endpoint |
+| `FLOWICS_LEADERBOARD_URL` | _(required)_ | Flowics ingest URL for leaderboard data |
+| `FLOWICS_POINTS_SERIES_BEARER_TOKEN` | _(optional)_ | Bearer token for the points series Flowics endpoint |
+| `FLOWICS_POINTS_SERIES_URL` | _(optional)_ | Flowics ingest URL for points series data |
+| `FLOWICS_POINTS_TEAM_BEARER_TOKEN` | _(optional)_ | Bearer token for the points team Flowics endpoint |
+| `FLOWICS_POINTS_TEAM_URL` | _(optional)_ | Flowics ingest URL for points team data |
+| `FLOWICS_COMPETITOR_LIST_BEARER_TOKEN` | _(optional)_ | Bearer token for the competitor list Flowics endpoint |
+| `FLOWICS_COMPETITOR_LIST_URL` | _(optional)_ | Flowics ingest URL for competitor list data |
+| `FLOWICS_COUNTERS_BEARER_TOKEN` | _(optional)_ | Bearer token for the counters Flowics endpoint |
+| `FLOWICS_COUNTERS_URL` | _(optional)_ | Flowics ingest URL for counter/timing data |
+| `FLOWICS_DEBUG` | `false` | When `true`, writes each Flowics payload to a JSON file in `OUTPUT_DIR` |
 
 > **Important:** Never commit `.env` to version control. Only commit `.env.example`.
+>
+> Endpoints with an empty URL or token are silently skipped — only configure the endpoints you need.
 
 ### Flowics URL format
 
@@ -66,7 +77,7 @@ Uses `tsx watch` — the process restarts automatically when source files change
 npm start
 ```
 
-Runs the feed client directly with `tsx`. The process stays alive indefinitely, reconnecting after any connection failure.
+Runs the feed client directly with `tsx`. The process stays alive indefinitely, reconnecting after any connection failure. It will exit automatically if the feed sends a `Status=Ended` signal.
 
 ### Build to JavaScript
 
@@ -103,16 +114,27 @@ npx eslint src --fix
 
 ## Output files
 
-On each update the feed client writes JSON files to the configured `OUTPUT_DIR` (default: `natsoft_json/`). Files are written atomically (via a `.tmp` rename) so external consumers never see a partial write.
+On each update the feed client writes JSON files to the configured `OUTPUT_DIR` (default: `natsoft_json/`). Files are written atomically (via a `.tmp` rename) so external consumers never see a partial write. All files are overwritten from fresh on each run.
 
-| File                  | Contents                                                       |
-|-----------------------|----------------------------------------------------------------|
-| `Leaderboard.json`    | Current merged leaderboard state (positions + detail)          |
-| `CompetitorList.json` | Full competitor and driver registry                            |
-| `Meeting.json`        | Meeting metadata (name, date, type, discipline, etc.)          |
-| _(others)_            | Any other document types broadcast by the timing system        |
+| File | Contents |
+|---|---|
+| `Leaderboard.json` | Current merged leaderboard state (positions + detail) |
+| `CompetitorList.json` | Full competitor and driver registry |
+| `Counters.json` | Latest counter data (only for Type=Time, Laps, or Elapsed) |
+| `Status.json` | Latest event status |
+| `Heartbeat.json` | Latest heartbeat status |
+| `Meeting.json` | Meeting metadata (name, date, type, discipline, etc.) |
+| _(others)_ | Any other document types broadcast by the timing system |
 
-> State is persisted to disk and restored on startup, so the leaderboard is immediately visible after a restart without waiting for the next full update from the feed.
+When `FLOWICS_DEBUG=true`, an additional set of debug files is written:
+
+| File | Contents |
+|---|---|
+| `flowics_debug_leaderboard.json` | Last payload sent to the leaderboard endpoint |
+| `flowics_debug_points_series.json` | Last payload sent to the points series endpoint |
+| `flowics_debug_points_team.json` | Last payload sent to the points team endpoint |
+| `flowics_debug_competitor_list.json` | Last payload sent to the competitor list endpoint |
+| `flowics_debug_counters.json` | Last payload sent to the counters endpoint |
 
 ---
 
@@ -134,10 +156,9 @@ natsoft-parser/
 │   │   ├── LeaderboardStore.ts   In-memory leaderboard state
 │   │   └── CompetitorStore.ts    Competitor and driver lookup maps
 │   └── output/
-│       ├── Display.ts        Terminal table renderer
 │       ├── FlowicsClient.ts  Throttled HTTP submission to Flowics
 │       └── FileWriter.ts     Atomic JSON file writes
-├── Docs/                     This documentation
+├── docs/                     This documentation
 ├── .env                      Local environment config (do not commit)
 ├── .env.example              Config template (safe to commit)
 ├── eslint.config.js          ESLint flat config

@@ -4,11 +4,13 @@
 
 ## Purpose
 
-Submits live leaderboard data to the Flowics graphics platform via HTTP POST. Submissions are throttled so that rapid back-to-back leaderboard updates do not flood the Flowics API — at most one request is made per throttle window, with both the leading and trailing edges fired.
+Submits live race data to the Flowics graphics platform via HTTP POST across five independent endpoints. Each endpoint has its own throttle to avoid flooding the Flowics API. When debug mode is enabled, every outbound payload is also written to disk for inspection.
 
 ---
 
-## Exported interface: `LeaderboardRow`
+## Exported interfaces
+
+### `LeaderboardRow`
 
 ```typescript
 interface LeaderboardRow {
@@ -18,10 +20,63 @@ interface LeaderboardRow {
     lapTime: unknown;
     gap: unknown;
     tyreType: unknown;
+    fastSec1Time: unknown;
+    fastSec2Time: unknown;
+    fastSec3Time: unknown;
+    lastSec1Time: unknown;
+    lastSec2Time: unknown;
+    lastSec3Time: unknown;
+    pitStops: unknown;
+    pitStopTime: unknown;
+    pitLaneFlag: unknown;
+    pitLaneIn: unknown;
+    pitLaneTime: unknown;
+    speedTrap: unknown;
 }
 ```
 
-The row format shared between `DocumentProcessor`, `Display`, and `FlowicsClient`. `position`, `lapTime`, `gap`, and `tyreType` are typed as `unknown` because they may be numbers or strings depending on whether the value was parseable.
+The row format built by `DocumentProcessor.buildRows()` and consumed by `FlowicsClient.submit()`. Fields typed as `unknown` may be numbers or strings depending on whether the value was parseable from XML.
+
+---
+
+### `FlowicsEndpoint`
+
+```typescript
+interface FlowicsEndpoint {
+    bearerToken: string;
+    url: string;
+}
+```
+
+A token + URL pair for a single Flowics datasource ingest endpoint. If either field is empty, the HTTP call is silently skipped while debug output is still written.
+
+---
+
+### `FlowicsConfig`
+
+```typescript
+interface FlowicsConfig {
+    leaderboard: FlowicsEndpoint;
+    pointsSeries: FlowicsEndpoint;
+    pointsTeam: FlowicsEndpoint;
+    competitorList: FlowicsEndpoint;
+    counters: FlowicsEndpoint;
+    debugMode: boolean;
+    outputDir: string;
+    throttleMs?: number;
+}
+```
+
+| Field | Default | Description |
+|---|---|---|
+| `leaderboard` | — | Endpoint for leaderboard position data |
+| `pointsSeries` | — | Endpoint for points series standings |
+| `pointsTeam` | — | Endpoint for points team standings |
+| `competitorList` | — | Endpoint for competitor and driver registry |
+| `counters` | — | Endpoint for live timing counters |
+| `debugMode` | — | When `true`, each payload is written to a JSON file in `outputDir` |
+| `outputDir` | — | Directory for debug output files |
+| `throttleMs` | `5000` | Minimum ms between submissions for leaderboard, points, and competitor endpoints |
 
 ---
 
@@ -30,14 +85,10 @@ The row format shared between `DocumentProcessor`, `Display`, and `FlowicsClient
 ### Constructor
 
 ```typescript
-constructor(bearerToken: string, url: string, throttleMs?: number)
+constructor(config: FlowicsConfig)
 ```
 
-| Parameter | Default | Description |
-|---|---|---|
-| `bearerToken` | — | Flowics API bearer token (from `FLOWICS_BEARER_TOKEN` env var) |
-| `url` | — | Full Flowics datasource ingest URL (from `FLOWICS_URL` env var) |
-| `throttleMs` | `5000` | Minimum milliseconds between API calls |
+Creates independent throttled submission functions for each endpoint. The counters endpoint uses a fixed 1-second throttle regardless of `throttleMs`, since it carries live timing information that needs to stay current.
 
 ---
 
@@ -47,39 +98,7 @@ constructor(bearerToken: string, url: string, throttleMs?: number)
 submit(rows: LeaderboardRow[]): void
 ```
 
-Triggers a throttled submission. Calls the internal `doSubmit` via lodash `throttle` with `{ leading: true, trailing: true }`:
-
-- **Leading edge** — the first call fires immediately.
-- **Trailing edge** — if calls arrive during the cooldown, the last one fires at the end of the window.
-- Calls arriving in between (not first, not last in a window) are dropped.
-
----
-
-### Private method: `formatGapTime(gap)`
-
-```typescript
-private formatGapTime(gap: unknown): string
-```
-
-Converts a raw gap-to-leader value to a display string:
-
-| Input | Output |
-|---|---|
-| `0`, `"0"`, `null`, `undefined`, `""` | `"LEADER"` |
-| `"?"` | `"OUT"` |
-| Non-numeric string | `"OUT"` |
-| Seconds < 60 | `"S.mmm"` (e.g. `"4.230"`) |
-| Seconds ≥ 60 | `"M:SS.mmm"` (e.g. `"1:04.230"`) |
-
----
-
-### Private method: `doSubmit(rows)`
-
-```typescript
-private doSubmit(rows: LeaderboardRow[]): void
-```
-
-Formats the rows into the Flowics payload structure and sends an HTTP POST:
+Submits leaderboard data to the leaderboard endpoint, throttled. The payload structure is:
 
 ```json
 {
@@ -91,17 +110,127 @@ Formats the rows into the Flowics payload structure and sends an HTTP POST:
                 "name": "John Smith",
                 "lapTime": "89.123",
                 "gap": "LEADER",
-                "tyreType": "Softest"
-            },
-            ...
+                "tyreType": "Softest",
+                "fastSec1Time": 28.4,
+                "fastSec2Time": 31.1,
+                "fastSec3Time": 29.6,
+                "lastSec1Time": 28.6,
+                "lastSec2Time": 31.3,
+                "lastSec3Time": 29.9,
+                "pitStops": 1,
+                "pitStopTime": 24.5,
+                "pitLaneFlag": "G",
+                "pitLaneIn": 1234567890,
+                "pitLaneTime": 45.2,
+                "speedTrap": 241.3
+            }
         ]
     }
 }
 ```
 
-The request includes an `Authorization: Bearer <token>` header and `Content-Type: application/json`.
+Gap is formatted by `formatGapTime()` — see below.
 
-HTTP errors (non-2xx responses) are logged to stderr. Network errors are also caught and logged. Neither prevents the application from continuing.
+---
+
+### Method: `submitPointsSeries(positions)`
+
+```typescript
+submitPointsSeries(positions: unknown[]): void
+```
+
+Submits points series standings to the points series endpoint, throttled. Payload:
+
+```json
+{
+    "PointsSeries": {
+        "positions": [ ... ]
+    }
+}
+```
+
+---
+
+### Method: `submitPointsTeam(positions)`
+
+```typescript
+submitPointsTeam(positions: unknown[]): void
+```
+
+Submits points team standings to the points team endpoint, throttled. Payload:
+
+```json
+{
+    "PointsTeam": {
+        "positions": [ ... ]
+    }
+}
+```
+
+---
+
+### Method: `submitCompetitorList(competitors)`
+
+```typescript
+submitCompetitorList(competitors: unknown[]): void
+```
+
+Submits the competitor array to the competitor list endpoint, throttled. Payload:
+
+```json
+{
+    "CompetitorList": {
+        "competitors": [ ... ]
+    }
+}
+```
+
+---
+
+### Method: `submitCounters(data)`
+
+```typescript
+submitCounters(data: Record<string, unknown>): void
+```
+
+Submits counter data to the counters endpoint, throttled at 1 second. Payload:
+
+```json
+{
+    "Counters": {
+        "Type": "Time",
+        "Count": 42,
+        "Elapsed": 3601.5,
+        ...
+    }
+}
+```
+
+---
+
+### Private method: `formatGapTime(gap, position)`
+
+```typescript
+private formatGapTime(gap: unknown, position: unknown): string
+```
+
+Converts a raw gap-to-leader value to a display string:
+
+| Input | Output |
+|---|---|
+| `position === 1` AND gap is `0`, `"0"`, `null`, `undefined`, or `""` | `"LEADER"` |
+| `"?"` | `"OUT"` |
+| Non-numeric string | `"OUT"` |
+| Seconds < 60 | `"+S.d"` (e.g. `"+4.3"`) |
+| Seconds ≥ 60 | `"M:SS.d"` (e.g. `"1:04.2"`) |
+
+Gap is formatted to one decimal place. `"LEADER"` is only returned for position 1 — other competitors with a zero or missing gap fall through to normal numeric formatting.
+
+---
+
+### Private method: `post(endpoint, payload, debugName)`
+
+Shared HTTP POST helper used by all submit methods. If `debugMode` is enabled, writes the payload to `<outputDir>/flowics_debug_<debugName>.json` before sending. Skips the HTTP call entirely if the endpoint URL or bearer token is empty.
 
 ---
 
@@ -117,4 +246,4 @@ t=5s   window ends → fires with t=2s data (trailing edge)
 t=6s   update arrives → fires immediately (new window)
 ```
 
-This ensures Flowics always receives the most recent state after any burst of updates, without overwhelming the API during rapid timing changes.
+This ensures Flowics always receives the most recent state after any burst of updates. The counters endpoint uses a 1-second window to keep timing data current.

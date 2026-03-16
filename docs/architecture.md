@@ -2,7 +2,7 @@
 
 ## Overview
 
-The feed client is structured as a pipeline: raw bytes arrive over TCP, get framed into packets, reassembled into XML documents, parsed into typed objects, stored in memory, written to disk, rendered to the terminal, and pushed to Flowics.
+The feed client is structured as a pipeline: raw bytes arrive over TCP, get framed into packets, reassembled into XML documents, parsed into typed objects, stored in memory, written to disk, and pushed to Flowics.
 
 Each stage is a self-contained class with a single responsibility. Dependencies flow in one direction — lower layers know nothing about higher ones.
 
@@ -33,9 +33,8 @@ FileWriter (Leaderboard.json)       FileWriter (<tag>.json)
 DocumentProcessor.buildRows()       Joins leaderboard positions with competitor
                                     lookups to produce LeaderboardRow[]
    │
-   ├──▶ Display.print()             Renders column-aligned table to stdout
-   │
-   └──▶ FlowicsClient.submit()      Throttled HTTP POST to Flowics ingest API
+   └──▶ FlowicsClient               Throttled HTTP POST to five independent
+                                    Flowics ingest endpoints
 ```
 
 ---
@@ -56,7 +55,7 @@ Handles the raw TCP layer.
 |---|---|
 | `BufferedReader` | Wraps a `net.Socket`; provides `readExact(n)` to await exactly `n` bytes regardless of TCP fragmentation |
 | `PacketReader` | Reads the 10-byte Natsoft packet header, validates magic bytes and sequence IDs, reassembles multi-packet XML documents |
-| `FeedClient` | Opens the TCP connection, drives the read loop, loads persisted state on startup, and schedules reconnects on error |
+| `FeedClient` | Opens the TCP connection, drives the read loop, and schedules reconnects on error |
 
 ---
 
@@ -67,7 +66,7 @@ Handles XML parsing and document dispatch.
 | Class | Responsibility |
 |---|---|
 | `XmlConverter` | Converts XML `Element` nodes into plain JS objects; handles type coercion (boolean, integer, float, string) |
-| `DocumentProcessor` | Routes each incoming XML document to the correct handler; builds sorted `LeaderboardRow[]`; orchestrates display and Flowics calls |
+| `DocumentProcessor` | Routes each incoming XML document to the correct handler; builds sorted `LeaderboardRow[]`; orchestrates file writes and Flowics submissions |
 
 ---
 
@@ -84,12 +83,11 @@ Holds in-memory application state.
 
 ### `src/output/`
 
-Handles all output — terminal, HTTP, and filesystem.
+Handles all output — HTTP and filesystem.
 
 | Class | Responsibility |
 |---|---|
-| `Display` | Renders a column-aligned leaderboard table to stdout from pre-built rows |
-| `FlowicsClient` | Formats and POSTs leaderboard data to Flowics, throttled to at most once every 5 seconds |
+| `FlowicsClient` | Formats and POSTs race data to five independent Flowics endpoints, each throttled independently |
 | `FileWriter` | Writes JSON files atomically using a write-to-tmp then rename strategy |
 
 ---
@@ -107,8 +105,8 @@ index.ts
  ├── store/LeaderboardStore
  ├── store/CompetitorStore
  ├── output/FlowicsClient
- ├── output/Display
- │    └── output/FlowicsClient (type only)
+ │    └── output/FileWriter
+ │         └── xml/XmlConverter
  ├── xml/DocumentProcessor
  │    ├── xml/XmlConverter
  │    ├── output/FileWriter
@@ -116,16 +114,12 @@ index.ts
  │    ├── store/LeaderboardStore
  │    │    └── xml/XmlConverter
  │    ├── store/CompetitorStore
- │    ├── output/Display
  │    ├── output/FlowicsClient
  │    └── types
  └── net/FeedClient
       ├── net/BufferedReader
-      ├── net/PacketReader
-      │    └── net/BufferedReader
-      ├── xml/DocumentProcessor
-      ├── store/LeaderboardStore
-      └── store/CompetitorStore
+      └── net/PacketReader
+           └── net/BufferedReader
 ```
 
 ---
@@ -151,16 +145,20 @@ A single-packet document has `prevId = '='` and `nextId = '='`.
 
 ### Document types
 
-| Root tag / Type | Behaviour |
-|---|---|
-| `<Leaderboard Type="full">` | Clears all positions, rebuilds from scratch |
-| `<Leaderboard Type="part">` | Merges incoming positions by `Line` number |
-| `<New>` | Container — each child element is processed individually |
-| `<CompetitorList Type="full">` | Replaces the competitor registry |
-| Any other `Type="full"` | Written as a JSON file using the root tag name |
+| Root tag | Root `Type` attribute | Behaviour |
+|---|---|---|
+| `Leaderboard` | `full` | Clears all positions, rebuilds from scratch, writes JSON, submits to Flowics |
+| `Leaderboard` | `part` | Merges incoming positions by `Line` number, writes JSON, submits to Flowics |
+| `New` | — | Container — each child element is processed individually |
+| `CompetitorList` | `full` | Replaces the competitor registry, writes JSON, submits to Flowics |
+| `PointsSeries` | any | Writes JSON, submits position array to Flowics |
+| `PointsTeam` | any | Writes JSON, submits position array to Flowics |
+| `Counters` | — | Writes JSON and submits to Flowics only for `Type=Time`, `Laps`, or `Elapsed` |
+| `Status` / `Heartbeat` | — | Writes JSON; exits the process if `Status=Ended` |
+| Any other `Type="full"` | `full` | Written as a JSON file using the root tag name |
 
 ---
 
 ## Reconnection behaviour
 
-If the TCP connection drops or a packet parse error occurs, `FeedClient` destroys the socket and schedules a reconnect after 2 seconds. State is not lost — the in-memory stores continue to hold the last known leaderboard and competitor data, and the leaderboard is re-rendered immediately on reconnect once new data arrives.
+If the TCP connection drops or a packet parse error occurs, `FeedClient` destroys the socket and schedules a reconnect after 2 seconds. In-memory state (leaderboard, competitors) is preserved across reconnects. The feed will send a full leaderboard update after reconnection, which will overwrite the in-memory state cleanly.

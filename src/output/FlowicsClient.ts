@@ -49,7 +49,9 @@ export interface FlowicsConfig {
 /**
  * Handles throttled HTTP submission of race data to the Flowics graphics platform.
  *
- * Three independent endpoints are supported: leaderboard, points series, and points team.
+ * Five independent endpoints are supported: leaderboard, points series, points team,
+ * competitor list, and counters. Each has its own throttle. The counters throttle
+ * runs at a shorter interval to keep timing data current.
  * When debug mode is enabled, every outbound payload is also written to disk.
  */
 export class FlowicsClient {
@@ -89,7 +91,7 @@ export class FlowicsClient {
 			opts,
 		);
 
-		// Counter Trottle gets a shorter throttle because it is sending timing infomration.
+		// Counters throttle is shorter because it carries live timing information.
 		const counterTrottle = 1000;
 		this.submitCountersThrottle = throttle(
 			(data: Record<string, unknown>) => this.doSubmitCounters(data),
@@ -101,11 +103,9 @@ export class FlowicsClient {
 	/**
 	 * Formats a raw gap-to-leader value into a human-readable string.
 	 *
-	 * - Returns `"LEADER"` for zero, empty, `null`, or `undefined`.
-	 * - Returns `"OUT"` for `"?"` or non-numeric values.
 	 * - Returns `"LEADER"` only when position is 1 and gap is zero/empty.
 	 * - Returns `"OUT"` for `"?"` or non-numeric values.
-	 * - Formats seconds as `"S.d"` or `"M:SS.d"` for values ≥ 60 seconds.
+	 * - Formats seconds as `"+S.d"` or `"M:SS.d"` to one decimal place.
 	 *
 	 * @param gap - Raw gap value from the leaderboard detail.
 	 * @param position - The competitor's position (only position 1 with zero gap is "LEADER").
@@ -156,7 +156,11 @@ export class FlowicsClient {
 			body: JSON.stringify(payload),
 		})
 			.then((res) => {
-				if (!res.ok) console.error(`Flowics [${debugName}] error: ${res.status} ${res.statusText}`);
+				if (res.ok) {
+					console.log(`Flowics [${debugName}] sent: ${res.status}`);
+				} else {
+					console.error(`Flowics [${debugName}] error: ${res.status} ${res.statusText}`);
+				}
 			})
 			.catch((err: Error) => console.error(`Flowics [${debugName}] fetch failed: ${err.message}`));
 	}

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Manages the lifecycle of the TCP connection to the Natsoft timing feed. Restores persisted state on startup, opens the connection, drives the async packet read loop, and schedules reconnects after any failure.
+Manages the lifecycle of the TCP connection to the Natsoft timing feed. Opens the connection, drives the async packet read loop, and schedules reconnects after any failure.
 
 ---
 
@@ -17,8 +17,6 @@ constructor(
     host: string,
     port: number,
     outputDir: string,
-    leaderboard: LeaderboardStore,
-    competitors: CompetitorStore,
     processor: DocumentProcessor,
 )
 ```
@@ -27,9 +25,7 @@ constructor(
 |---|---|
 | `host` | Natsoft feed hostname (e.g. `natsoft.com.au`) |
 | `port` | Natsoft feed TCP port (e.g. `8889`) |
-| `outputDir` | Directory used to read persisted state on startup and write output files |
-| `leaderboard` | The leaderboard store instance — populated from disk on startup |
-| `competitors` | The competitor store instance — populated from disk on startup |
+| `outputDir` | Directory to write output files into |
 | `processor` | The document processor — called for every incoming XML document |
 
 ---
@@ -40,27 +36,10 @@ constructor(
 run(): void
 ```
 
-The main entry point. Performs four steps in order:
+The main entry point. Performs two steps in order:
 
 1. Creates the `outputDir` directory (recursively, no-op if it already exists).
-2. Calls `loadExistingState()` to restore previously persisted leaderboard and competitor data.
-3. If the leaderboard has any positions, calls `processor.renderLeaderboard()` to render the current state to the terminal immediately — before any new data arrives.
-4. Calls `connect()` to open the TCP connection.
-
----
-
-### Private method: `loadExistingState()`
-
-```typescript
-private loadExistingState(): void
-```
-
-Attempts to load two JSON files from `outputDir`:
-
-- **`Leaderboard.json`** — if it exists and contains a `positions` map, it is passed to `leaderboard.loadFromDisk()`.
-- **`CompetitorList.json`** — if it exists, the `data` field is passed to `competitors.setData()`.
-
-Failures are caught and logged as warnings. They do not prevent startup or the connection attempt.
+2. Calls `connect()` to open the TCP connection.
 
 ---
 
