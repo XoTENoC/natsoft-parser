@@ -78,9 +78,10 @@ export class DocumentProcessor {
 				driverCode = driverInfo.code;
 			}
 
+			const comp = competitorLookup.get(compId);
+
 			// Fallback: use the first driver listed under the competitor
 			if (!driverName || !driverCode) {
-				const comp = competitorLookup.get(compId);
 				if (comp) {
 					const drivers = Array.isArray(comp.Driver)
 						? comp.Driver
@@ -99,6 +100,8 @@ export class DocumentProcessor {
 				position: attrs.Pos,
 				code: driverCode,
 				name: driverName,
+				number: comp?.Number,
+				sponsor: comp?.Sponsor,
 				lapTime: detail.LastTime,
 				gap: detail.GapLeadTime,
 				tyreType: detail.TyreType,

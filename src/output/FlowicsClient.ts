@@ -8,6 +8,8 @@ export interface LeaderboardRow {
 	position: unknown;
 	code: string;
 	name: string;
+	number: unknown;
+	sponsor: unknown;
 	lapTime: unknown;
 	gap: unknown;
 	tyreType: unknown;
@@ -125,7 +127,7 @@ export class FlowicsClient {
 		if (seconds >= 60) {
 			const mins = Math.floor(totalSeconds / 60);
 			const secs = (totalSeconds % 60).toString().padStart(2, "0");
-			return `${mins}:${secs}.${tenths}`;
+			return `+${mins}:${secs}.${tenths}`;
 		}
 
 		return `+${totalSeconds}.${tenths}`;
@@ -174,8 +176,11 @@ export class FlowicsClient {
 					position: Number(row.position),
 					code: row.code,
 					name: row.name,
+					number: row.number ?? null,
+					sponsor: String(row.sponsor ?? ""),
 					lapTime: String(row.lapTime ?? ""),
-					gap: this.formatGapTime(row.gap, row.position),
+					gap: String(row.gap ?? ""),
+					gapdirty: this.formatGapTime(row.gap, row.position),
 					tyreType: String(row.tyreType ?? ""),
 					fastSec1Time: row.fastSec1Time ?? null,
 					fastSec2Time: row.fastSec2Time ?? null,
