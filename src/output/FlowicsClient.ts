@@ -2,6 +2,20 @@ import throttle from "lodash/throttle";
 import { FileWriter } from "./FileWriter.js";
 
 /**
+ * A single grid row to be submitted to Flowics.
+ */
+export interface GridRow {
+	position: unknown;
+	driverName: string;
+	driverCode: string;
+	teamName: string;
+	teamCode: string;
+	carNumber: string;
+	sponsor: string;
+	vehicle: string;
+}
+
+/**
  * A single leaderboard row to be submitted to Flowics.
  */
 export interface LeaderboardRow {
@@ -36,6 +50,7 @@ export interface FlowicsEndpoint {
 /** Full configuration for the FlowicsClient. */
 export interface FlowicsConfig {
 	leaderboard: FlowicsEndpoint;
+	grid: FlowicsEndpoint;
 	pointsSeries: FlowicsEndpoint;
 	pointsTeam: FlowicsEndpoint;
 	competitorList: FlowicsEndpoint;
@@ -51,7 +66,7 @@ export interface FlowicsConfig {
 /**
  * Handles throttled HTTP submission of race data to the Flowics graphics platform.
  *
- * Five independent endpoints are supported: leaderboard, points series, points team,
+ * Six independent endpoints are supported: leaderboard, grid, points series, points team,
  * competitor list, and counters. Each has its own throttle. The counters throttle
  * runs at a shorter interval to keep timing data current.
  * When debug mode is enabled, every outbound payload is also written to disk.
@@ -59,6 +74,7 @@ export interface FlowicsConfig {
 export class FlowicsClient {
 	private readonly config: FlowicsConfig;
 	private readonly submitLeaderboardThrottle: (rows: LeaderboardRow[]) => void;
+	private readonly submitGridThrottle: (rows: GridRow[]) => void;
 	private readonly submitPointsSeriesThrottle: (positions: unknown[]) => void;
 	private readonly submitPointsTeamThrottle: (positions: unknown[]) => void;
 	private readonly submitCompetitorListThrottle: (competitors: unknown[]) => void;
@@ -74,6 +90,11 @@ export class FlowicsClient {
 
 		this.submitLeaderboardThrottle = throttle(
 			(rows: LeaderboardRow[]) => this.doSubmitLeaderboard(rows),
+			ms,
+			opts,
+		);
+		this.submitGridThrottle = throttle(
+			(rows: GridRow[]) => this.doSubmitGrid(rows),
 			ms,
 			opts,
 		);
@@ -113,6 +134,26 @@ export class FlowicsClient {
 	 * @param position - The competitor's position (only position 1 with zero gap is "LEADER").
 	 * @returns A formatted gap string.
 	 */
+	/**
+	 * Formats a lap time in seconds to `M:SS.d` format (one decimal place).
+	 * Returns an empty string for null, undefined, empty, or non-numeric values.
+	 *
+	 * @param lapTime - Raw lap time value in seconds.
+	 * @returns A formatted lap time string, e.g. `"1:32.4"`.
+	 */
+	private formatLapTime(lapTime: unknown): string {
+		if (lapTime === null || lapTime === undefined || lapTime === "") return "";
+		const seconds = Number(lapTime);
+		if (isNaN(seconds) || seconds <= 0) return "";
+
+		const totalSeconds = Math.floor(seconds);
+		const tenths = Math.round((seconds - totalSeconds) * 10);
+		const mins = Math.floor(totalSeconds / 60);
+		const secs = (totalSeconds % 60).toString().padStart(2, "0");
+
+		return `${mins}:${secs}.${tenths}`;
+	}
+
 	private formatGapTime(gap: unknown, position: unknown): string {
 		const isFirst = Number(position) === 1;
 		if (isFirst && (gap === 0 || gap === "0" || gap === null || gap === undefined || gap === "")) return "LEADER";
@@ -178,8 +219,9 @@ export class FlowicsClient {
 					name: row.name,
 					number: row.number ?? null,
 					sponsor: String(row.sponsor ?? ""),
-					lapTime: String(row.lapTime ?? ""),
-					gap: String(row.gap ?? ""),
+					lapTime: row.lapTime != null ? Number(row.lapTime) : null,
+					lapTimeDirty: this.formatLapTime(row.lapTime),
+					gap: Number(row.gap),
 					gapdirty: this.formatGapTime(row.gap, row.position),
 					tyreType: String(row.tyreType ?? ""),
 					fastSec1Time: row.fastSec1Time ?? null,
@@ -207,6 +249,35 @@ export class FlowicsClient {
 	 */
 	submit(rows: LeaderboardRow[]): void {
 		this.submitLeaderboardThrottle(rows);
+	}
+
+	// ─── Grid ──────────────────────────────────────────────────────────────────
+
+	private doSubmitGrid(rows: GridRow[]): void {
+		const payload = {
+			Grid: {
+				positions: rows.map((row) => ({
+					position: Number(row.position),
+					driverName: row.driverName,
+					driverCode: row.driverCode,
+					teamName: row.teamName,
+					teamCode: row.teamCode,
+					carNumber: row.carNumber,
+					sponsor: row.sponsor,
+					vehicle: row.vehicle
+				})),
+			},
+		};
+		this.post(this.config.grid, payload, "grid");
+	}
+
+	/**
+	 * Submits grid rows to Flowics, throttled to avoid excessive API calls.
+	 *
+	 * @param rows - The grid rows to submit.
+	 */
+	submitGrid(rows: GridRow[]): void {
+		this.submitGridThrottle(rows);
 	}
 
 	// ─── Points Series ─────────────────────────────────────────────────────────

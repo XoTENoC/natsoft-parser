@@ -33,7 +33,7 @@ FileWriter (Leaderboard.json)       FileWriter (<tag>.json)
 DocumentProcessor.buildRows()       Joins leaderboard positions with competitor
                                     lookups to produce LeaderboardRow[]
    │
-   └──▶ FlowicsClient               Throttled HTTP POST to five independent
+   └──▶ FlowicsClient               Throttled HTTP POST to six independent
                                     Flowics ingest endpoints
 ```
 
@@ -87,7 +87,7 @@ Handles all output — HTTP and filesystem.
 
 | Class | Responsibility |
 |---|---|
-| `FlowicsClient` | Formats and POSTs race data to five independent Flowics endpoints, each throttled independently |
+| `FlowicsClient` | Formats and POSTs race data to six independent Flowics endpoints, each throttled independently |
 | `FileWriter` | Writes JSON files atomically using a write-to-tmp then rename strategy |
 
 ---
@@ -151,6 +151,7 @@ A single-packet document has `prevId = '='` and `nextId = '='`.
 | `Leaderboard` | `part` | Merges incoming positions by `Line` number, writes JSON, submits to Flowics |
 | `New` | — | Container — each child element is processed individually |
 | `CompetitorList` | `full` | Replaces the competitor registry, writes JSON, submits to Flowics |
+| `Grid` | any | Writes `Grid.json`, enriches rows with driver/team data, submits to Flowics |
 | `PointsSeries` | any | Writes JSON, submits position array to Flowics |
 | `PointsTeam` | any | Writes JSON, submits position array to Flowics |
 | `Counters` | — | Writes JSON and submits to Flowics only for `Type=Time`, `Laps`, or `Elapsed` |

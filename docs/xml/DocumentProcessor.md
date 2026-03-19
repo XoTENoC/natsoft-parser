@@ -43,6 +43,7 @@ The main entry point called by `FeedClient` for every incoming XML document. Par
 | `Leaderboard` | any | Update leaderboard store → write `Leaderboard.json` → `renderLeaderboard()` |
 | any | `full` | If `CompetitorList` — update competitor store and submit to Flowics. Write full root JSON |
 | `New` | any | Iterate children — dispatch each individually (see `saveNewChildren`) |
+| `Grid` | any | Write `Grid.json` → `buildGridRows()` → submit enriched grid rows to Flowics |
 | `PointsSeries` | any | Write full root JSON → submit position array to Flowics |
 | `PointsTeam` | any | Write full root JSON → submit position array to Flowics |
 | `Counters` | — | If `Type` is `Time`, `Laps`, or `Elapsed` — write JSON and submit to Flowics |
@@ -103,6 +104,39 @@ Called internally after every leaderboard update.
 
 ---
 
+### Public method: `buildGridRows(positions)`
+
+```typescript
+buildGridRows(positions: unknown[]): GridRow[]
+```
+
+Constructs a sorted array of `GridRow` objects from a parsed Grid position array and the current competitor store.
+
+**Steps:**
+
+1. Calls `competitors.buildLookups()` to get `competitorLookup` and `driverLookup` maps.
+2. For each position entry (containing `Line` and `Comp`), looks up the competitor by `Comp` ID.
+3. Resolves driver name and code from the first listed driver for the competitor. If a `Driv` attribute is present on the position, the specific driver is looked up first.
+4. Resolves team name (`comp.Name`) and team code (`comp.Code`) from the competitor record.
+5. Also includes `carNumber` (`comp.Number`), `sponsor` (`comp.Sponsor`), and `vehicle` (`comp.Vehicle`).
+6. Sorts rows by `Line`: numeric positions first (ascending), then non-numeric alphabetically.
+
+**Returns:** `GridRow[]` — ready to pass to `FlowicsClient.submitGrid()`.
+
+---
+
+### Private method: `renderGrid(element)`
+
+```typescript
+private renderGrid(element: Element): void
+```
+
+Handles a `<Grid>` XML element. Converts it to a plain object, writes `Grid.json`, calls `buildGridRows()`, and submits the enriched rows to Flowics via `flowics.submitGrid()`.
+
+Called both when `<Grid>` appears as the document root and when it appears as a child of `<New>`.
+
+---
+
 ### Private method: `saveFullRoot(root)`
 
 Handles documents where the root element has `Type="full"`. Wraps the converted element in a `FullRootPayload` envelope and writes it to `<outputDir>/<tagName>.json`.
@@ -120,6 +154,7 @@ Normalises a `Position` field from a converted XML object into a flat array. The
 Handles `<New>` wrapper documents. Extracts the root's attributes as `rootMeta`, then iterates child elements:
 
 - `Leaderboard` child → update store, write file, call `renderLeaderboard()`.
+- `Grid` child → write `Grid.json`, build enriched rows, call `flowics.submitGrid()`.
 - `CompetitorList` child → update competitor store, submit `Competitor` array to Flowics, write as `NewChildPayload`.
 - `PointsSeries` child → submit position array to Flowics, write as `NewChildPayload`.
 - `PointsTeam` child → submit position array to Flowics, write as `NewChildPayload`.

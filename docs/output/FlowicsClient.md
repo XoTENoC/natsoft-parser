@@ -4,11 +4,30 @@
 
 ## Purpose
 
-Submits live race data to the Flowics graphics platform via HTTP POST across five independent endpoints. Each endpoint has its own throttle to avoid flooding the Flowics API. When debug mode is enabled, every outbound payload is also written to disk for inspection.
+Submits live race data to the Flowics graphics platform via HTTP POST across six independent endpoints. Each endpoint has its own throttle to avoid flooding the Flowics API. When debug mode is enabled, every outbound payload is also written to disk for inspection.
 
 ---
 
 ## Exported interfaces
+
+### `GridRow`
+
+```typescript
+interface GridRow {
+    position: unknown;
+    driverName: string;
+    driverCode: string;
+    teamName: string;
+    teamCode: string;
+    carNumber: string;
+    sponsor: string;
+    vehicle: string;
+}
+```
+
+The row format built by `DocumentProcessor.buildGridRows()` and consumed by `FlowicsClient.submitGrid()`. Fields are resolved from the competitor store using the grid's `Comp` attribute.
+
+---
 
 ### `LeaderboardRow`
 
@@ -57,6 +76,7 @@ A token + URL pair for a single Flowics datasource ingest endpoint. If either fi
 ```typescript
 interface FlowicsConfig {
     leaderboard: FlowicsEndpoint;
+    grid: FlowicsEndpoint;
     pointsSeries: FlowicsEndpoint;
     pointsTeam: FlowicsEndpoint;
     competitorList: FlowicsEndpoint;
@@ -70,13 +90,14 @@ interface FlowicsConfig {
 | Field | Default | Description |
 |---|---|---|
 | `leaderboard` | — | Endpoint for leaderboard position data |
+| `grid` | — | Endpoint for starting grid data |
 | `pointsSeries` | — | Endpoint for points series standings |
 | `pointsTeam` | — | Endpoint for points team standings |
 | `competitorList` | — | Endpoint for competitor and driver registry |
 | `counters` | — | Endpoint for live timing counters |
 | `debugMode` | — | When `true`, each payload is written to a JSON file in `outputDir` |
 | `outputDir` | — | Directory for debug output files |
-| `throttleMs` | `5000` | Minimum ms between submissions for leaderboard, points, and competitor endpoints |
+| `throttleMs` | `5000` | Minimum ms between submissions for leaderboard, grid, points, and competitor endpoints |
 
 ---
 
@@ -88,7 +109,7 @@ interface FlowicsConfig {
 constructor(config: FlowicsConfig)
 ```
 
-Creates independent throttled submission functions for each endpoint. The counters endpoint uses a fixed 1-second throttle regardless of `throttleMs`, since it carries live timing information that needs to stay current.
+Creates independent throttled submission functions for each endpoint. The counters endpoint uses a fixed 1-second throttle regardless of `throttleMs`, since it carries live timing information that needs to stay current. All other endpoints use `throttleMs` (default 5 seconds).
 
 ---
 
@@ -108,7 +129,8 @@ Submits leaderboard data to the leaderboard endpoint, throttled. The payload str
                 "position": 1,
                 "code": "SMI",
                 "name": "John Smith",
-                "lapTime": "89.123",
+                "lapTime": 89.1,
+                "lapTimeDirty": "1:29.1",
                 "gap": "LEADER",
                 "tyreType": "Softest",
                 "fastSec1Time": 28.4,
@@ -129,7 +151,36 @@ Submits leaderboard data to the leaderboard endpoint, throttled. The payload str
 }
 ```
 
-Gap is formatted by `formatGapTime()` — see below.
+Lap time and gap are formatted by private helpers — see below.
+
+---
+
+### Method: `submitGrid(rows)`
+
+```typescript
+submitGrid(rows: GridRow[]): void
+```
+
+Submits starting grid data to the grid endpoint, throttled. The payload structure is:
+
+```json
+{
+    "Grid": {
+        "positions": [
+            {
+                "position": 1,
+                "driverName": "John Smith",
+                "driverCode": "SMI",
+                "teamName": "Smith Racing",
+                "teamCode": "SR",
+                "carNumber": "17",
+                "sponsor": "Acme Corp",
+                "vehicle": "Ford Mustang GT3"
+            }
+        ]
+    }
+}
+```
 
 ---
 
@@ -208,6 +259,23 @@ Submits counter data to the counters endpoint, throttled at 1 second. Payload:
 
 ---
 
+### Private method: `formatLapTime(lapTime)`
+
+```typescript
+private formatLapTime(lapTime: unknown): string
+```
+
+Converts a raw lap time in seconds to a `M:SS.d` display string (one decimal place):
+
+| Input | Output |
+|---|---|
+| `null`, `undefined`, or `""` | `""` |
+| Non-numeric or `<= 0` | `""` |
+| `89.1` | `"1:29.1"` |
+| `152.3` | `"2:32.3"` |
+
+---
+
 ### Private method: `formatGapTime(gap, position)`
 
 ```typescript
@@ -246,4 +314,4 @@ t=5s   window ends → fires with t=2s data (trailing edge)
 t=6s   update arrives → fires immediately (new window)
 ```
 
-This ensures Flowics always receives the most recent state after any burst of updates. The counters endpoint uses a 1-second window to keep timing data current.
+This ensures Flowics always receives the most recent state after any burst of updates. The counters endpoint uses a 1-second window to keep timing data current. All other endpoints (leaderboard, grid, points series, points team, competitor list) share the same configurable throttle window.

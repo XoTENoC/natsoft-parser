@@ -3,7 +3,7 @@ import { XmlConverter } from "./XmlConverter.js";
 import { FileWriter } from "../output/FileWriter.js";
 import { LeaderboardStore } from "../store/LeaderboardStore.js";
 import { CompetitorStore } from "../store/CompetitorStore.js";
-import { FlowicsClient, type LeaderboardRow } from "../output/FlowicsClient.js";
+import { FlowicsClient, type LeaderboardRow, type GridRow } from "../output/FlowicsClient.js";
 import type { FullRootPayload, NewChildPayload } from "../types.js";
 
 /**
@@ -139,6 +139,86 @@ export class DocumentProcessor {
 	}
 
 	/**
+	 * Builds grid rows from a parsed Grid data object, enriching each entry with
+	 * driver name/code and team name/code from the competitor store.
+	 *
+	 * @param positions - Array of grid position objects with `Line` and `Comp` fields.
+	 * @returns Sorted grid rows ready for submission to Flowics.
+	 */
+	buildGridRows(positions: unknown[]): GridRow[] {
+		const { competitorLookup, driverLookup } = this.competitors.buildLookups();
+
+		const rows: GridRow[] = positions.map((pos) => {
+			const p = pos as Record<string, unknown>;
+			const line = p.Line ?? p.line;
+			const compId = String(p.Comp ?? p.comp ?? "").trim();
+
+			const comp = competitorLookup.get(compId);
+
+			let driverName = "";
+			let driverCode = "";
+
+			// Use first listed driver for the competitor
+			if (comp) {
+				const drivers = Array.isArray(comp.Driver)
+					? comp.Driver
+					: comp.Driver
+						? [comp.Driver]
+						: [];
+				if (drivers.length > 0) {
+					const d = drivers[0] as Record<string, unknown>;
+					driverName = String(d.Name ?? "");
+					driverCode = String(d.Code ?? "");
+				}
+			}
+
+			// Also check driverLookup in case a specific Driv attribute is present
+			const drivId = String(p.Driv ?? "").trim();
+			if (drivId) {
+				const driverInfo = driverLookup.get(`${compId}:${drivId}`);
+				if (driverInfo) {
+					driverName = driverInfo.name;
+					driverCode = driverInfo.code;
+				}
+			}
+
+			return {
+				position: line,
+				driverName,
+				driverCode,
+				teamName: String(comp?.TeamName ?? ""),
+				teamCode: String(comp?.TeamCode ?? ""),
+				carNumber: String(comp?.Number ?? ""),
+				sponsor: String(comp?.Sponsor ?? ""),
+				vehicle: String(comp?.Vehicle ?? ""),
+			};
+		});
+
+		rows.sort((a, b) => {
+			const [an, at] = this.sortKeyForPosition(a.position);
+			const [bn, bt] = this.sortKeyForPosition(b.position);
+			if (an !== bn) return an - bn;
+			return at.localeCompare(bt);
+		});
+
+		return rows;
+	}
+
+	/**
+	 * Handles a `<Grid>` XML element, writes it to disk, builds enriched grid rows,
+	 * and submits them to Flowics.
+	 *
+	 * @param element - The `<Grid>` XML element to process.
+	 */
+	private renderGrid(element: Element): void {
+		const data = XmlConverter.elementToObject(element) as Record<string, unknown>;
+		FileWriter.writeJsonFile(this.outputDir, "Grid", data);
+		const positions = this.extractPositions(data);
+		const rows = this.buildGridRows(positions);
+		this.flowics.submitGrid(rows);
+	}
+
+	/**
 	 * Handles a `Type="full"` root element by writing the entire element as a JSON file.
 	 *
 	 * @param root - The root XML element to save.
@@ -195,6 +275,11 @@ export class DocumentProcessor {
 				this.leaderboard.update(child);
 				FileWriter.writeJsonFile(this.outputDir, "Leaderboard", this.leaderboard.getData());
 				this.renderLeaderboard();
+				continue;
+			}
+
+			if (tag === "Grid") {
+				this.renderGrid(child);
 				continue;
 			}
 
@@ -319,6 +404,11 @@ export class DocumentProcessor {
 
 		if (rootTag === "New") {
 			this.saveNewChildren(root);
+			return;
+		}
+
+		if (rootTag === "Grid") {
+			this.renderGrid(root);
 			return;
 		}
 

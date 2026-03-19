@@ -39,6 +39,8 @@ Then edit `.env` with your values:
 | `OUTPUT_DIR` | `natsoft_json` | Directory where JSON output files are written |
 | `FLOWICS_LEADERBOARD_BEARER_TOKEN` | _(required)_ | Bearer token for the leaderboard Flowics endpoint |
 | `FLOWICS_LEADERBOARD_URL` | _(required)_ | Flowics ingest URL for leaderboard data |
+| `FLOWICS_GRID_BEARER_TOKEN` | _(optional)_ | Bearer token for the grid Flowics endpoint |
+| `FLOWICS_GRID_URL` | _(optional)_ | Flowics ingest URL for starting grid data |
 | `FLOWICS_POINTS_SERIES_BEARER_TOKEN` | _(optional)_ | Bearer token for the points series Flowics endpoint |
 | `FLOWICS_POINTS_SERIES_URL` | _(optional)_ | Flowics ingest URL for points series data |
 | `FLOWICS_POINTS_TEAM_BEARER_TOKEN` | _(optional)_ | Bearer token for the points team Flowics endpoint |
@@ -119,6 +121,7 @@ On each update the feed client writes JSON files to the configured `OUTPUT_DIR` 
 | File | Contents |
 |---|---|
 | `Leaderboard.json` | Current merged leaderboard state (positions + detail) |
+| `Grid.json` | Starting grid positions (line and competitor ID) |
 | `CompetitorList.json` | Full competitor and driver registry |
 | `Counters.json` | Latest counter data (only for Type=Time, Laps, or Elapsed) |
 | `Status.json` | Latest event status |
@@ -131,6 +134,7 @@ When `FLOWICS_DEBUG=true`, an additional set of debug files is written:
 | File | Contents |
 |---|---|
 | `flowics_debug_leaderboard.json` | Last payload sent to the leaderboard endpoint |
+| `flowics_debug_grid.json` | Last payload sent to the grid endpoint |
 | `flowics_debug_points_series.json` | Last payload sent to the points series endpoint |
 | `flowics_debug_points_team.json` | Last payload sent to the points team endpoint |
 | `flowics_debug_competitor_list.json` | Last payload sent to the competitor list endpoint |

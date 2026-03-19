@@ -17,6 +17,10 @@ const flowics = new FlowicsClient({
 		bearerToken: process.env.FLOWICS_LEADERBOARD_BEARER_TOKEN ?? "",
 		url: process.env.FLOWICS_LEADERBOARD_URL ?? "",
 	},
+	grid: {
+		bearerToken: process.env.FLOWICS_GRID_BEARER_TOKEN ?? "",
+		url: process.env.FLOWICS_GRID_URL ?? "",
+	},
 	pointsSeries: {
 		bearerToken: process.env.FLOWICS_POINTS_SERIES_BEARER_TOKEN ?? "",
 		url: process.env.FLOWICS_POINTS_SERIES_URL ?? "",
